@@ -1,4 +1,4 @@
-;;; hydra-test.el --- Tests for Hydra
+;;; hydra-test.el --- Tests for Hydra -*- lexical-binding: nil; -*-
 
 ;; Copyright (C) 2015  Free Software Foundation, Inc.
 
@@ -1715,6 +1715,100 @@ k: ↑ window |                            |                     |
                     "extendable"
                     ("j" next-line "down")
                     ("k" previous-line "up" :exit t))))))
+
+(defmacro lv-test-with-source (&rest body)
+  "Run BODY with a temporary source buffer and an isolated LV window."
+  (declare (indent 0) (debug t))
+  `(let ((lv-wnd nil)
+         (lv-window-hook nil)
+         (window-min-height 1)
+         (window-min-width 1))
+     (save-window-excursion
+       (delete-other-windows)
+       (let ((source (generate-new-buffer "lv-test-source")))
+         (unwind-protect
+             (progn
+               (switch-to-buffer source)
+               (insert "Keep this source text\n")
+               ,@body)
+           (lv-delete-window)
+           (when (buffer-live-p source)
+             (kill-buffer source)))))))
+
+(ert-deftest lv-killed-last-popup-preserves-source ()
+  (lv-test-with-source
+    (lv-message "popup")
+    (delete-window)
+    (kill-buffer (current-buffer))
+    (should (eq (current-buffer) source))
+    (should-not lv-wnd)
+    (should-not (window-parameter nil 'no-other-window))
+    (let ((source-window (selected-window))
+          (other (split-window-right)))
+      (select-window other)
+      (other-window 1)
+      (should (eq (selected-window) source-window)))
+    (lv-message "replacement popup")
+    (should (equal (with-current-buffer source (buffer-string))
+                   "Keep this source text\n"))
+    (should (equal (with-current-buffer " *LV*" (buffer-string))
+                   "replacement popup"))))
+
+(ert-deftest lv-killed-popup-deletes-dedicated-window ()
+  (lv-test-with-source
+    (lv-message "popup")
+    (let ((popup lv-wnd))
+      (kill-buffer " *LV*")
+      (should-not (window-live-p popup))
+      (should-not lv-wnd))))
+
+(ert-deftest lv-recreated-popup-has-window-settings ()
+  (lv-test-with-source
+    (let ((hook-count 0))
+      (add-hook 'lv-window-hook (lambda () (setq hook-count (1+ hook-count))))
+      (lv-message "first popup")
+      (delete-window lv-wnd)
+      (should (get-buffer " *LV*"))
+      (lv-message "second popup")
+      (should (window-dedicated-p lv-wnd))
+      (should (window-parameter lv-wnd 'no-other-window))
+      (should (= hook-count 2)))))
+
+(ert-deftest lv-repurposed-window-preserves-source ()
+  (lv-test-with-source
+    (lv-message "popup")
+    (let ((old-window lv-wnd))
+      (set-window-dedicated-p old-window nil)
+      (set-window-buffer old-window source)
+      (lv-message "new popup")
+      (should-not (eq old-window lv-wnd))
+      (should-not (window-parameter old-window 'no-other-window))
+      (should (equal (with-current-buffer source (buffer-string))
+                     "Keep this source text\n")))))
+
+(ert-deftest lv-cleanup-preserves-repurposed-window ()
+  (lv-test-with-source
+    (lv-message "popup")
+    (let ((old-window lv-wnd))
+      (set-window-dedicated-p old-window nil)
+      (set-window-buffer old-window source)
+      (lv-delete-window)
+      (should (window-live-p old-window))
+      (should-not (window-parameter old-window 'no-other-window))
+      (should (buffer-live-p source))
+      (should-not (get-buffer " *LV*"))
+      (should-not lv-wnd))))
+
+(ert-deftest lv-cleanup-last-window-preserves-source ()
+  (lv-test-with-source
+    (lv-message "popup")
+    (delete-window)
+    (lv-delete-window)
+    (should (eq (current-buffer) source))
+    (should-not lv-wnd)
+    (should-not (window-parameter nil 'no-other-window))
+    (should (equal (buffer-string) "Keep this source text\n"))
+    (lv-delete-window)))
 
 (provide 'hydra-test)
 

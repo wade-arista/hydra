@@ -1,4 +1,4 @@
-;;; lv.el --- Other echo area
+;;; lv.el --- Other echo area -*- lexical-binding: nil; -*-
 
 ;; Copyright (C) 2015  Free Software Foundation, Inc.
 
@@ -68,34 +68,50 @@ Only the background color is significant."
 (defvar lv-window-hook nil
   "Hook to run by `lv-window' when a new window is created.")
 
+(defun lv--release-window (window)
+  "Remove LV window settings from live WINDOW."
+  (when (window-live-p window)
+    (set-window-dedicated-p window nil)
+    (set-window-parameter window 'no-other-window nil)))
+
+(defun lv--buffer-killed ()
+  "Stop treating windows displaying the killed buffer as LV windows."
+  (dolist (window (get-buffer-window-list (current-buffer) nil t))
+    ;; Keep dedication so Emacs can delete the window if possible.
+    (set-window-parameter window 'no-other-window nil))
+  (setq lv-wnd nil))
+
 (defun lv-window ()
-  "Ensure that LV window is live and return it."
-  (if (window-live-p lv-wnd)
+  "Ensure that the LV window displays the LV buffer and return it."
+  (if (and (window-live-p lv-wnd)
+           (eq (window-buffer lv-wnd) (get-buffer " *LV*")))
       lv-wnd
-    (let ((ori (selected-window))
-          buf)
-      (prog1 (setq lv-wnd
-                   (select-window
-                    (let ((ignore-window-parameters t))
-                      (split-window
-                       (frame-root-window) -1 'below))
-                    'norecord))
-        (if (setq buf (get-buffer " *LV*"))
-            (switch-to-buffer buf 'norecord)
-          (switch-to-buffer " *LV*" 'norecord)
+    (lv--release-window lv-wnd)
+    (setq lv-wnd nil)
+    (let ((buf (get-buffer " *LV*")))
+      (unless buf
+        (setq buf (get-buffer-create " *LV*"))
+        (with-current-buffer buf
           (fundamental-mode)
-          (set-window-hscroll lv-wnd 0)
           (setq window-size-fixed t)
           (setq mode-line-format nil)
           (setq header-line-format nil)
           (setq tab-line-format nil)
           (setq cursor-type nil)
           (setq display-line-numbers nil)
-          (setq display-fill-column-indicator nil)
-          (set-window-dedicated-p lv-wnd t)
-          (set-window-parameter lv-wnd 'no-other-window t)
-          (run-hooks 'lv-window-hook))
-        (select-window ori 'norecord)))))
+          (setq display-fill-column-indicator nil)))
+      (with-current-buffer buf
+        (add-hook 'kill-buffer-hook #'lv--buffer-killed nil t))
+      (setq lv-wnd
+            (let ((ignore-window-parameters t))
+              (split-window (frame-root-window) -1 'below)))
+      (with-selected-window lv-wnd
+        (switch-to-buffer buf 'norecord)
+        (set-window-hscroll lv-wnd 0)
+        (set-window-dedicated-p lv-wnd t)
+        (set-window-parameter lv-wnd 'no-other-window t)
+        (run-hooks 'lv-window-hook))
+      lv-wnd)))
 
 (defvar golden-ratio-mode)
 
@@ -138,9 +154,15 @@ Only the background color is significant."
 
 (defun lv-delete-window ()
   "Delete LV window and kill its buffer."
-  (when (window-live-p lv-wnd)
-    (let ((buf (window-buffer lv-wnd)))
-      (delete-window lv-wnd)
+  (let ((window lv-wnd)
+        (buf (get-buffer " *LV*")))
+    (setq lv-wnd nil)
+    (lv--release-window window)
+    (when (and (window-live-p window)
+               (eq (window-buffer window) buf)
+               (eq (window-deletable-p window) t))
+      (delete-window window))
+    (when (buffer-live-p buf)
       (kill-buffer buf))))
 
 (provide 'lv)
